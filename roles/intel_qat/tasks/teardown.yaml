@@ -1,0 +1,26 @@
+---
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+#
+# Removes the plugin and the NFD rule. The kubelet drops qat.intel.com/* once the plugin is
+# gone. VFs stay enabled on the hosts (SR-IOV); a reboot or "echo 0 > sriov_numvfs" removes them.
+
+- name: "intel_qat | teardown"
+  environment:
+    KUBECONFIG: "{{ kubernetes_kubeconfig }}"
+  block:
+    - name: "intel_qat | teardown | Delete the plugin namespace"
+      kubernetes.core.k8s:
+        api_version: v1
+        kind: Namespace
+        name: "{{ intel_qat_namespace }}"
+        state: absent
+        wait: true
+
+    - name: "intel_qat | teardown | Delete the NFD rule"
+      kubernetes.core.k8s:
+        api_version: nfd.k8s-sigs.io/v1alpha1
+        kind: NodeFeatureRule
+        name: toolkit-manager-intel-qat
+        state: absent
+      failed_when: false
