@@ -150,6 +150,7 @@ components:
     layer: platform
     enabled: "{{ intel_qat_enabled | default(false) | bool and cluster_distribution | default('kubernetes') != 'openshift' }}"
     depends_on: [node_feature_discovery]
+    teardown: role   # its teardown turns the QAT VFs off on the hosts before deleting the plugin
 
   - name: cert_manager
     layer: platform

@@ -10,24 +10,22 @@
 # namespace with the privileged Pod Security label (the plugin and its init containers
 # need hostPath volumes and access to sysfs).
 #
-# On each QAT node, Intel's init container enables the VFs (SR-IOV), binds them to vfio-pci and,
-# when intel_qat_services is set, sets the service mode of every QAT device. A second init
-# container gives the VF device files the group intel_qat_device_gid, so non-root pods
-# (the gateway runs as UID 65532) can open them through supplementalGroups.
+# Only QAT devices in a crypto mode are used: on each QAT node an init step enables their VFs
+# (SR-IOV), binds the VFs to vfio-pci and gives their device files the group intel_qat_device_gid,
+# so non-root pods (the gateway runs as UID 65532) can open them through supplementalGroups.
+# QAT devices in compression mode (dc) are never touched: they keep no VFs, so the kernel and
+# other users (for example KV-cache compression) keep using them. Teardown turns the VFs off again.
 
 intel_qat_plugin_version: "0.37.3"
 intel_qat_plugin_manifest: "intel-qat-plugin-v{{ intel_qat_plugin_version }}.yaml"   # in files/
-# Image manifest digests of the tags above (single-arch amd64 images); replace together when bumping the version.
+# Image manifest digest of the tag above (single-arch amd64 image); replace together when bumping the version.
 intel_qat_plugin_image_digest: "sha256:fd2566127e6178a5bd046bf6adf0e2678e19ec9bb7e81272b244d11c8d1aecc8"
 intel_qat_plugin_image: "intel/intel-qat-plugin:{{ intel_qat_plugin_version }}@{{ intel_qat_plugin_image_digest }}"
-intel_qat_initcontainer_image_digest: "sha256:8024332948cf5357a2c142f4c55b4aed425ff5ba7b2333f5c1b85ba67f002cfa"
-intel_qat_initcontainer_image: "intel/intel-qat-initcontainer:{{ intel_qat_plugin_version }}@{{ intel_qat_initcontainer_image_digest }}"
 intel_qat_busybox_image: "busybox:1.36"
 
-# Service mode written to every QAT device of a node before its VFs are enabled, e.g. "sym;asym"
-# (crypto: TLS signing), "asym" (all engines on RSA/ECC), "dc" (compression). Empty = keep the
-# mode each device has (the driver default splits devices between crypto and compression).
-# Setting it changes devices other apps may use for compression; leave empty unless needed.
+# Service mode for the crypto QAT devices, set only while a device has no VFs: "asym" puts all of a
+# device's engines on RSA/ECC (TLS signing), "sym;asym" keeps the driver default. Empty = keep the
+# mode each device has. Compression (dc) devices are never changed.
 intel_qat_services: ""
 
 # Group that owns the QAT VF device files (/dev/vfio/<group>) on QAT nodes. Pods that use QAT as
@@ -52,3 +50,21 @@ intel_qat_nfd_namespace: "{{ nfd_namespace | default('node-feature-discovery') }
 # Retries x 10s each: NFD labelling the nodes, and the plugin rolling out and advertising.
 intel_qat_nfd_retries: 30
 intel_qat_ready_retries: 30
+
+# The container and volumes of the VF setup step (files/qat-vf-setup.sh), shared by install and
+# teardown. Privileged: it writes the QAT sysfs files (SR-IOV, driver binding) and device files.
+intel_qat_vf_setup_container:
+  name: qat-vf-setup
+  image: "{{ intel_qat_busybox_image }}"
+  command: ["/bin/sh", "/scripts/qat-vf-setup.sh"]
+  env:
+    - {name: QAT_GID, value: "{{ intel_qat_device_gid | string }}"}
+    - {name: QAT_SERVICES, value: "{{ intel_qat_services }}"}
+  securityContext: {privileged: true, runAsUser: 0, readOnlyRootFilesystem: true}
+  volumeMounts:
+    - {name: sysfs, mountPath: /sys}
+    - {name: devdir, mountPath: /dev/vfio}
+    - {name: qat-vf-setup, mountPath: /scripts, readOnly: true}
+intel_qat_vf_setup_volumes:
+  - {name: sysfs, hostPath: {path: /sys}}
+  - {name: qat-vf-setup, configMap: {name: qat-vf-setup, defaultMode: 365}}
