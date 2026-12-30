@@ -42,30 +42,98 @@ Turning it on does three things:
 
 ## 3. When to turn it on
 
-Measured on the live gateway: one Intel® Xeon® 6 server, Envoy 1.40.2, RSA-2048 certificates, 4 VFs, 32 Envoy workers. Each row holds a fixed rate of new TLS connections for 20 s (median of 2 runs).
-
-| New TLS connections per second | Gateway cores, QAT off → on | Latency p50, off → on | Latency p99, off → on |
-|---|---|---|---|
-| 100 | 0.18 → 0.07 | 2.62 → 3.57 ms | 5.16 → 5.88 ms |
-| 1,000 | 1.01 → 0.47 | 2.25 → 3.24 ms | 3.42 → 3.96 ms |
-| 5,000 | 4.82 → 2.19 | 2.17 → 2.95 ms | 3.46 → 3.62 ms |
-| 10,000 | 9.38 → **3.85** | 2.10 → 2.50 ms | 3.60 → **3.17 ms** |
-| 20,000 | 18.70 → **7.75** | 1.99 → 2.38 ms | 5.02 → **3.47 ms** |
-| 30,000 | 28.68 → **12.70** | 1.87 → 2.31 ms | 5.71 → 6.03 ms |
-
-**Which setting to use:**
-
 | Peak new TLS connections per second at the gateway | Setting |
 |---|---|
 | Below about 2,000 | **Off** (default). QAT saves under 1 core and adds about 1 ms to each new connection |
 | About 2,000 to 10,000 | **On if CPU cores are short**. Saves 1 to 5.5 cores; p50 +0.4 to 0.8 ms, p99 about the same |
-| Above 10,000 | **On**. Saves 5.5 to 16 cores; p50 +0.4 ms, p99 the same or better |
+| Above 10,000 | **On**. Saves 5.5 to 16 cores; p50 +0.4 ms, p99 about the same or better |
+| Your certificates can be ECDSA P-256 | **Off**. ECDSA P-256 on the CPU is as cheap as RSA on QAT ([3.3](#33-by-key-type)) |
+| Stronger keys (RSA-3072, RSA-4096) or client certificates | **On at lower rates**: QAT saves 3 to 7 times more per connection than for RSA-2048 ([3.3](#33-by-key-type)) |
 
 What to know before you decide:
 
-- **Count new connections, not requests.** Clients that keep connections open (HTTP keep-alive, HTTP/2) or resume TLS sessions make far fewer full handshakes than requests. Envoy's `ssl.handshake` counter shows the real rate.
-- **The gain is for RSA keys.** QAT takes over the RSA signing. ECDSA P-256 certificates are cheap on the CPU already, so QAT adds little for them. Stronger RSA keys (3072, 4096) and client certificates gain more than RSA-2048.
-- **Results may vary.** These numbers come from one server and one setup. Speed depends on your hardware, settings, certificates and traffic. Measure with your own load before you turn it on in production.
+- **Count new connections, not requests.** Clients that keep connections open (HTTP keep-alive, HTTP/2) or resume TLS sessions make far fewer full handshakes than requests ([3.2](#32-real-traffic-requests-per-connection)). Envoy's `ssl.handshake` counter shows the real rate.
+- **QAT takes over the RSA signing only.** Key exchange, encryption and the gateway's routing work stay on the CPU, so the saving per connection is about 0.45–0.55 ms with RSA-2048.
+- **Results may vary.** The numbers below come from one server and one setup. Speed depends on your hardware, settings, certificates and traffic. Measure with your own load before you turn it on in production.
+
+### 3.1 Measured on the gateway
+
+The Toolkit Manager gateway with this switch, QAT off and on, at fixed rates of new TLS connections. Each chart has its values in a table under it.
+
+![Gateway CPU cores for new TLS connections](../assets/qat/1_gateway_cores_by_rate.png)
+
+![Handshake time by rate of new TLS connections](../assets/qat/2_handshake_latency_by_rate.png)
+
+| New TLS connections per second | Gateway cores, QAT off → on | Cores saved | QAT off with 32 workers (test only) | p50, off → on | p99, off → on |
+|---|---|---|---|---|---|
+| 100 | 0.18 → 0.07 | 0.1 | – | 2.62 → 3.57 ms | 5.16 → 5.88 ms |
+| 1,000 | 1.01 → 0.47 | 0.5 | 0.87 | 2.25 → 3.24 ms | 3.42 → 3.96 ms |
+| 5,000 | 4.82 → 2.19 | 2.6 | – | 2.17 → 2.95 ms | 3.46 → 3.62 ms |
+| 10,000 | 9.38 → **3.85** | **5.5** | 8.34 | 2.10 → 2.50 ms | 3.60 → **3.17 ms** |
+| 20,000 | 18.70 → **7.75** | **11.0** | 16.98 | 1.99 → 2.38 ms | 5.02 → **3.47 ms** |
+| 30,000 | 28.68 → **12.70** | **16.0** | could not keep up (p99 about 360 ms) | 1.87 → 2.31 ms | 5.71 → 6.03 ms |
+
+- **QAT, not the worker count, makes the saving.** QAT on runs 32 Envoy workers (`gateway_qat_concurrency`), QAT off runs Envoy's default (one per CPU). At the same 32 workers, QAT still uses 46–54% fewer cores. Fewer workers alone save 9–14% on the CPU path but cannot carry 30,000 per second, so the QAT-off default stays Envoy's own.
+
+- **Idle:** QAT on costs no extra CPU at rest.
+- **Peak with a fixed number of clients:** with 128 clients each opening connections back to back, QAT off reached 55,400 per second on 52 cores, and QAT on 43,000 per second on 24 cores. Each QAT handshake takes a little longer, so each client finishes fewer. At a fixed rate, both carried the same load up to 30,000 per second.
+- **Settings tried:** 16 VFs instead of 4 gave no more speed and used more CPU. 64 Envoy workers halved the peak; 16 and 32 were best. The `balanced` VF policy gave about 8% more peak than leaving the choice to the kubelet.
+
+### 3.2 Real traffic: requests per connection
+
+Browsers and API clients usually send many requests over one TLS connection. The gateway at a fixed 10,000 HTTPS requests per second, with 1, 10 or 100 requests per connection:
+
+![Gateway cores by requests per connection](../assets/qat/4_cores_by_requests_per_connection.png)
+
+| Requests per connection | New TLS connections per second | Cores, QAT off → on | QAT off with 32 workers (test only) | p50, off → on | p99, off → on |
+|---|---|---|---|---|---|
+| 1 | 10,000 | 12.38 → **7.00** | 11.50 | 3.21 → 3.96 ms | 7.29 → 6.71 ms |
+| 10 | 1,000 | 4.53 → 3.31 | 3.75 | 2.04 → 2.18 ms | 5.75 → 6.24 ms |
+| 100 | 100 | 3.53 → 2.85 | 2.83 | 2.03 → 1.93 ms | 5.40 → 5.44 ms |
+
+Against the same worker count, QAT alone saves 39% at 1 request per connection, 12% at 10, and nothing at 100. **The rate of new connections decides the gain, not the rate of requests.**
+
+### 3.3 By key type
+
+A test Envoy that only does TLS, on 4 pinned cores, shows how much each key type costs and how much QAT takes away. Its costs are lower than the gateway's, because the gateway also routes and authenticates.
+
+![Server CPU per new TLS connection, by key type](../assets/qat/3_cpu_per_connection_by_key_type.png)
+
+| Key type | Server TLS: CPU per connection, on CPU → QAT | Mutual TLS: on CPU → QAT |
+|---|---|---|
+| RSA-2048 | 0.59 → 0.13 ms | 0.64 → 0.18 ms |
+| RSA-3072 | 1.61 → 0.14 ms | 1.70 → 0.22 ms |
+| RSA-4096 | 3.56 → 0.19 ms | not tested |
+| ECDSA P-256 (CPU only) | 0.12 ms | 0.24 ms |
+| ECDSA P-384 (CPU only) | 0.43 ms | 1.12 ms |
+
+- With server certificates only and about 128-bit security, **ECDSA P-256 on the CPU is as cheap as RSA-2048 on QAT**.
+- With **stronger keys**, RSA-3072 on QAT costs a third of ECDSA P-384 on the CPU.
+- With **client certificates** (mutual TLS), the server also verifies each client's signature. ECDSA is slow to verify, so RSA on QAT wins even at the common key size (0.18 vs 0.24 ms).
+- RSA-4096 at high rates fills the QAT devices before the CPU: 4 crypto devices handled about 7,700 RSA-4096 connections per second.
+
+### 3.4 Test setup
+
+| | |
+|---|---|
+| Server | Intel® Xeon® 6 6783P-C, 2 sockets × 80 cores, 2 threads per core, 4 NUMA nodes, 1 TB DDR5-6400 |
+| QAT | 8 QAT devices (PCI `8086:4944`): 4 crypto, used here with 16 VFs each; 4 compression, untouched |
+| Software | Ubuntu 24.04.5 LTS, kernel 6.8.0-134, Kubernetes 1.35.4 (single node), Envoy Gateway 1.10.0, Envoy 1.40.2 contrib, `qatlib` / `qatmgr` 26.02.0, Intel QAT device plugin 0.37.3 |
+| Gateway (3.1, 3.2) | This switch with 4 VFs (`balanced`), 32 Envoy workers, `poll_delay` 1 ms, RSA-2048 certificates on all 9 listeners |
+| Load (3.1, 3.2) | Python 3.12 client on the same host, sent to the gateway pod's IP: fixed rates, latency counted from each connection's or request's planned start (queueing included); 20 s per point, median of 2 runs. CPU from the gateway pod's cgroup. 3.2: `GET /` on a route the gateway answers itself (a sign-in redirect), HTTP/1.1 keep-alive |
+| Test Envoy (3.3) | The same Envoy build on the host, pinned to 4 cores, TLS 1.3 only (`direct_response`); 128 clients opening new connections; 3 runs × 20 s, median |
+| Date | December 2026 |
+
+### 3.5 Safety checks
+
+| Check | Result |
+|---|---|
+| CPU when idle | No extra cost with QAT on (test Envoy: 0.002 core with QAT, 0.001 core without) |
+| QAT not available (no VFs or no access), with `fallback: true` and the normal key | Envoy starts and serves on the CPU (test Envoy: 6,592 connections per second, 0 errors) |
+| QAT available, same configuration | Uses QAT (20,435 per second) |
+| QAT device present but `qatmgr` not running | Envoy crashes. The `envoy-qat` image starts `qatmgr` before Envoy and exits with a clear message if it fails |
+| Turn on, turn off, VF and worker changes on the gateway | 0 failures in over 4,000 one-second HTTPS checks; once, a single 2-second check failed while the old pod stopped |
+| Turn off | No QAT fields left; the gateway's spec is the same as before QAT, except the new rollout strategy |
 
 ## 4. Turn it on
 
