@@ -29,6 +29,18 @@
             state: absent
             wait: true
 
+        # A finished Job from an earlier run (kept for its TTL) would be reused and not run again.
+        - name: "intel_qat | teardown | Delete an earlier VF teardown Job"
+          kubernetes.core.k8s:
+            api_version: batch/v1
+            kind: Job
+            name: "qat-vf-teardown-{{ item | regex_replace('[^a-z0-9-]', '-') | truncate(40, True, '') }}"
+            namespace: "{{ intel_qat_namespace }}"
+            state: absent
+            delete_options: {propagationPolicy: Foreground}
+            wait: true
+          loop: "{{ _intel_qat_nodes }}"
+
         - name: "intel_qat | teardown | Run the VF teardown Job per node"
           kubernetes.core.k8s:
             state: present
@@ -52,7 +64,7 @@
                     containers: ["{{ intel_qat_vf_setup_container | combine({'args': ['teardown']}) }}"]
                     volumes: "{{ intel_qat_vf_setup_volumes + [{'name': 'devdir', 'hostPath': {'path': '/dev/vfio'}}] }}"
           loop: "{{ _intel_qat_nodes }}"
-          failed_when: false
+          ignore_errors: true  # keeps failed: true in the results for the warning below
           register: _intel_qat_vf_teardown
 
         - name: "intel_qat | teardown | Warn — VFs not turned off"
