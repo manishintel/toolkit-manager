@@ -13,12 +13,8 @@
 # and listenerset_remove.yaml (before a ListenerSet is deleted, with _eg_qat_exclude).
 #   _eg_qat_exclude   ['<namespace>/<secret>', ...] left out of the patch (optional)
 
-- name: "envoy_gateway | QAT | Find ListenerSets on the Gateway"
-  kubernetes.core.k8s_info:
-    api_version: gateway.networking.k8s.io/v1
-    kind: ListenerSet
-  register: _eg_qat_ls
-  failed_when: false
+- name: "envoy_gateway | QAT | Find the certificates to patch"
+  ansible.builtin.include_tasks: qat_secrets.yaml
   when: gateway_qat_enabled | default(false) | bool
 
 - name: "envoy_gateway | QAT | Key provider on the listener certificates"
@@ -38,26 +34,9 @@
         type: JSONPatch
         jsonPatches: "{{ _eg_qat_patches }}"
   vars:
-    _eg_qat_platform: "{{ _gw_platform_certs | map(attribute='secret') | map('regex_replace', '^', gateway_namespace ~ '/') | list }}"
-    _eg_qat_ls_secrets: >-
-      {%- set out = [] -%}
-      {%- for ls in _eg_qat_ls.resources | default([]) -%}
-        {%- set parent = ls.spec.parentRef | default({}) -%}
-        {%- if parent.name | default('') == gateway_name and parent.namespace | default(ls.metadata.namespace) == gateway_namespace -%}
-          {%- for l in ls.spec.listeners | default([]) -%}
-            {%- for ref in (l.tls | default({})).certificateRefs | default([]) -%}
-              {%- if ref.kind | default('Secret') == 'Secret' and ref.group | default('') == '' -%}
-                {%- set _ = out.append(ref.namespace | default(ls.metadata.namespace) ~ '/' ~ ref.name) -%}
-              {%- endif -%}
-            {%- endfor -%}
-          {%- endfor -%}
-        {%- endif -%}
-      {%- endfor -%}
-      {{ out }}
-    _eg_qat_secrets: "{{ (_eg_qat_platform + _eg_qat_ls_secrets) | unique | difference(_eg_qat_exclude | default([])) | sort }}"
     _eg_qat_patches: >-
       {%- set out = [] -%}
-      {%- for name in _eg_qat_secrets -%}
+      {%- for name in _eg_qat_secrets | default([]) -%}
         {%- set _ = out.append({'type': 'type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.Secret', 'name': name,
               'operation': {'op': 'add', 'path': '/tls_certificate/private_key_provider', 'value': {
                 'provider_name': 'qat', 'fallback': true,
