@@ -89,7 +89,6 @@
     success_msg: "Root CA certificate exported to '{{ gateway_ca_export_path }}'"
   when: gateway_tls_mode == 'selfsigned' and gateway_create
 
-# QAT TLS offload (gateway_qat_enabled): checked when on, and that nothing is left when off.
 - name: "gateway | QAT TLS offload"
   ansible.builtin.include_role:
     name: "{{ _gw_provider_role }}"

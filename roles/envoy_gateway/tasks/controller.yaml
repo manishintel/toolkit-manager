@@ -199,9 +199,8 @@
   ansible.builtin.include_tasks: qat_preflight.yaml
   when: gateway_qat_enabled | default(false) | bool
 
-# Turning QAT off: drop the QAT key provider from the certificates BEFORE the proxy goes back to
-# the plain Envoy image. The plain image has no QAT extension, so a certificate that still names
-# the provider is rejected and every HTTPS listener stops (fallback: true cannot help there).
+# The plain Envoy image rejects certificates that still name the QAT provider (fallback cannot
+# help there), so the patch goes before the image changes back.
 - name: "envoy_gateway | QAT | Look for the QAT key provider patch"
   kubernetes.core.k8s_info:
     api_version: gateway.envoyproxy.io/v1alpha1
@@ -223,8 +222,6 @@
         state: absent
         wait: true
 
-    # Envoy Gateway pushes the unpatched certificates to the running (QAT-capable) proxy within
-    # seconds; give it time before the proxy pods are replaced.
     - name: "envoy_gateway | QAT | Wait for the unpatched certificates to reach the proxy"
       ansible.builtin.pause:
         seconds: "{{ gateway_qat_off_settle_s | default(20) }}"
@@ -234,9 +231,7 @@
     _eg_k8s_provider:
       controlplane_daemonset:
         envoyDaemonSet:
-          # Start the new gateway pod and wait for it to be ready before the old one stops.
-          # The default (maxSurge 0) stops the only pod on a node first: about 20 s of no HTTPS
-          # on every proxy change (image, QAT switch, resources).
+          # The default (maxSurge 0) stops the only pod on a node before its replacement is ready.
           strategy:
             type: RollingUpdate
             rollingUpdate:
@@ -273,10 +268,7 @@
     _eg_provider:
       type: Kubernetes
       kubernetes: "{{ _eg_k8s_provider[_envoy_gateway_proxy_shape] | combine(_eg_image, recursive=true) | combine(_eg_qat, recursive=true) }}"
-    # QAT TLS offload (gateway_qat_enabled): the envoy-qat image, its QAT crypto VFs from the Intel QAT
-    # device plugin (resources replaces Envoy Gateway's default, so its 100m CPU / 512Mi requests are kept),
-    # the VF files' group, and qat-entry starting qatmgr before Envoy (socket in an emptyDir).
-    # The key provider itself is added to the certificates by an EnvoyPatchPolicy (policies.yaml).
+    # resources replaces Envoy Gateway's default, so its 100m CPU / 512Mi requests are set again.
     _eg_qat: >-
       {{ {_eg_workload: {
             'container': {'image': gateway_qat_image,
@@ -288,7 +280,6 @@
                               'volumeMounts': [{'name': 'qat-run', 'mountPath': '/run/qat'}]}],
               'volumes': [{'name': 'qat-run', 'emptyDir': {}}]}}}}}}}
          if gateway_qat_enabled | default(false) | bool else {} }}
-    # Envoy worker threads with QAT on; each worker polls its QAT instance.
     _eg_concurrency: >-
       {{ {'concurrency': gateway_qat_concurrency | int}
          if gateway_qat_enabled | default(false) | bool and gateway_qat_concurrency | default(0) | int > 0 else {} }}

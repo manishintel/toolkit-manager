@@ -2,10 +2,7 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 #
-# Sets _intel_qat_nodes: nodes NFD labelled with intel_qat_node_label=true (a QAT device, the
-# intel_qat driver and vfio-pci loaded). Shared by install, validate and teardown.
-# On install, waits for NFD to apply the rule when a node has an Intel PCI co-processor
-# (class 0b40), which may be QAT; DLB has the same class, so the wait is bounded.
+# Sets _intel_qat_nodes. DLB shares QAT's PCI class (0b40), so the wait for NFD's label is bounded.
 
 - name: "intel_qat | Find nodes with an Intel co-processor (QAT or DLB)"
   kubernetes.core.k8s_info:

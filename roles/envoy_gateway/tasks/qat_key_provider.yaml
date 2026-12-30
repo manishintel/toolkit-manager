@@ -2,15 +2,8 @@
 # =============================================================================
 # Envoy Gateway — QAT key provider on every listener certificate
 # =============================================================================
-# Envoy Gateway has no API for a TLS private key provider, so one EnvoyPatchPolicy patches
-# the SDS secret of every certificate the Gateway serves: the platform certificates and the
-# certificate of each ListenerSet attached to the Gateway. The QAT key provider gets a copy
-# of the certificate's own key; fallback: true keeps TLS on the CPU when QAT is not
-# available. The normal private_key stays in place (Envoy needs it for the fallback).
-#
-# Rebuilt from the cluster on every run, so it always matches the live ListenerSets:
-# gateway install runs it, and so do listenerset.yaml (after a ListenerSet is programmed)
-# and listenerset_remove.yaml (before a ListenerSet is deleted, with _eg_qat_exclude).
+# Envoy Gateway has no API for a TLS private key provider, hence the EnvoyPatchPolicy. The normal
+# private_key stays: Envoy needs it for the fallback.
 #   _eg_qat_exclude   ['<namespace>/<secret>', ...] left out of the patch (optional)
 
 - name: "envoy_gateway | QAT | Find the certificates to patch"

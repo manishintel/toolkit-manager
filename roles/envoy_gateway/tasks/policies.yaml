@@ -173,7 +173,6 @@
     msg: "Prometheus Operator CRDs not found — Envoy Gateway ServiceMonitor will be created by the observability role."
 
 # ── QAT TLS offload (gateway_qat_enabled) ───────────────────────────────────
-# qat_key_provider.yaml patches every listener certificate (platform and ListenerSets).
 - name: "envoy_gateway | QAT key provider on the listener certificates"
   ansible.builtin.include_tasks: qat_key_provider.yaml
   when:

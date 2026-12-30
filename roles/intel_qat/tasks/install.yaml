@@ -1,8 +1,6 @@
 ---
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-#
-# A no-op unless NFD found a QAT device on a node, so clusters without QAT are unchanged.
 
 - name: "intel_qat | Install"
   environment:
@@ -23,7 +21,6 @@
           intel_qat_allocation_policy empty, balanced or packed.
         quiet: true
 
-    # NFD labels QAT nodes through this rule (intel.feature.node.kubernetes.io/qat=true).
     - name: "intel_qat | Check NFD can take the QAT rule"
       kubernetes.core.k8s_info:
         api_version: apiextensions.k8s.io/v1

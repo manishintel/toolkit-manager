@@ -1,8 +1,6 @@
 ---
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-#
-# Waits until the DaemonSet's current generation is rolled out to every QAT node.
 
 - name: "intel_qat | Wait for the DaemonSet to roll out"
   kubernetes.core.k8s_info:

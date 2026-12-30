@@ -2,10 +2,6 @@
 # =============================================================================
 # Envoy Gateway — validate the QAT TLS offload (gateway_qat_enabled)
 # =============================================================================
-# QAT on:  every gateway pod runs the envoy-qat image with its QAT VFs and a running qatmgr,
-#          the key-provider patch is programmed and covers every listener certificate,
-#          and Envoy logged no QAT key-provider error.
-# QAT off: no QAT patch and no gateway pod left on the envoy-qat image.
 
 - name: "envoy_gateway | validate | QAT | Read the gateway pods"
   kubernetes.core.k8s_info:

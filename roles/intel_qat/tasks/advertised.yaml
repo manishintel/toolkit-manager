@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 #
-# Sets _intel_qat_adv: per QAT node, how many crypto VFs (intel_qat_resource_crypto) it advertises.
+# Sets _intel_qat_adv: crypto VFs advertised per QAT node.
 
 - name: "intel_qat | Read the QAT resources each node advertises"
   kubernetes.core.k8s_info:

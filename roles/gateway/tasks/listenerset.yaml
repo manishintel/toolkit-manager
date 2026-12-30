@@ -149,7 +149,6 @@
   retries: 24
   delay: 5
 
-# QAT on: add this ListenerSet's certificate to the QAT key provider patch.
 - name: "gateway | listenerset | QAT key provider on the new certificate"
   ansible.builtin.include_role:
     name: "{{ _gw_provider_role }}"

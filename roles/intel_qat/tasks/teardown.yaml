@@ -1,10 +1,6 @@
 ---
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-#
-# Turns the VFs of the crypto QAT devices off again (a one-off Job per QAT node running
-# files/qat-vf-setup.sh teardown), then removes the plugin and the NFD rule. The kubelet drops
-# qat.intel.com/* once the plugin is gone. Compression devices were never touched.
 
 - name: "intel_qat | teardown"
   environment:
