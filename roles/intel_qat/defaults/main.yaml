@@ -68,3 +68,7 @@ intel_qat_vf_setup_container:
 intel_qat_vf_setup_volumes:
   - {name: sysfs, hostPath: {path: /sys}}
   - {name: qat-vf-setup, configMap: {name: qat-vf-setup, defaultMode: 365}}
+
+# How the plugin picks VFs for a pod: "balanced" spreads them over the QAT devices (one per
+# device first), "packed" fills one device first, "" leaves the choice to the kubelet.
+intel_qat_allocation_policy: balanced

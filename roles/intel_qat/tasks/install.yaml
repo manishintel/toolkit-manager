@@ -16,9 +16,11 @@
           - intel_qat_max_devices | string is match('^[0-9]+$')
           - (intel_qat_max_devices | int) > 0
           - intel_qat_services in ['', 'sym;asym', 'asym;sym', 'asym', 'sym']
+          - intel_qat_allocation_policy in ['', 'balanced', 'packed']
         fail_msg: >-
           intel_qat_device_gid and intel_qat_max_devices must be positive whole numbers, and intel_qat_services empty or one of
-          sym;asym, asym, sym (crypto modes only; got '{{ intel_qat_services }}').
+          sym;asym, asym, sym (crypto modes only; got '{{ intel_qat_services }}'), and
+          intel_qat_allocation_policy empty, balanced or packed.
         quiet: true
 
     # NFD labels QAT nodes through this rule (intel.feature.node.kubernetes.io/qat=true).
@@ -116,7 +118,8 @@
               {{ _intel_qat_src | combine({'metadata': {'namespace': intel_qat_namespace},
                  'spec': {'template': {'spec': {
                    'containers': [_intel_qat_src.spec.template.spec.containers[0] | combine({'image': intel_qat_plugin_image,
-                     'args': ['-max-num-devices', intel_qat_max_devices | string]})],
+                     'args': ['-max-num-devices', intel_qat_max_devices | string]
+                             + (['-allocation-policy', intel_qat_allocation_policy] if intel_qat_allocation_policy | length > 0 else [])})],
                    'initContainers': [_intel_qat_init],
                    'volumes': _intel_qat_src.spec.template.spec.volumes + _intel_qat_extra_volumes,
                    'tolerations': intel_qat_tolerations,
