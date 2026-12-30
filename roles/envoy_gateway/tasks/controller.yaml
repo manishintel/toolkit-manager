@@ -234,6 +234,14 @@
     _eg_k8s_provider:
       controlplane_daemonset:
         envoyDaemonSet:
+          # Start the new gateway pod and wait for it to be ready before the old one stops.
+          # The default (maxSurge 0) stops the only pod on a node first: about 20 s of no HTTPS
+          # on every proxy change (image, QAT switch, resources).
+          strategy:
+            type: RollingUpdate
+            rollingUpdate:
+              maxSurge: 1
+              maxUnavailable: 0
           pod:
             nodeSelector:
               node-role.kubernetes.io/control-plane: ""
