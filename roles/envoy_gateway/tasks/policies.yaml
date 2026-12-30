@@ -171,3 +171,44 @@
   when: (_eg_sm_crd.resources | default([])) | length == 0
   ansible.builtin.debug:
     msg: "Prometheus Operator CRDs not found — Envoy Gateway ServiceMonitor will be created by the observability role."
+
+# ── QAT TLS offload (gateway_qat_enabled) ───────────────────────────────────
+# Envoy Gateway has no API for a TLS private key provider, so this patches the platform
+# certificates' SDS secrets: the QAT key provider gets a copy of the certificate's own key,
+# and fallback: true keeps TLS on the CPU when QAT is not available. The normal private_key
+# stays in place (Envoy needs it for the fallback). ListenerSet certificates are not patched.
+- name: "envoy_gateway | QAT key provider on the gateway certificates"
+  kubernetes.core.k8s:
+    state: "{{ 'present' if gateway_qat_enabled | default(false) | bool else 'absent' }}"
+    definition:
+      apiVersion: gateway.envoyproxy.io/v1alpha1
+      kind: EnvoyPatchPolicy
+      metadata:
+        name: "{{ gateway_name }}-qat-key-provider"
+        namespace: "{{ gateway_namespace }}"
+      spec:
+        targetRef:
+          group: gateway.networking.k8s.io
+          kind: Gateway
+          name: "{{ gateway_name }}"
+        type: JSONPatch
+        jsonPatches: "{{ _eg_qat_patches }}"
+  vars:
+    _eg_qat_secrets: "{{ _gw_platform_certs | map(attribute='secret') | unique | list }}"
+    _eg_qat_patches: >-
+      {%- set out = [] -%}
+      {%- for s in _eg_qat_secrets -%}
+        {%- set name = gateway_namespace ~ '/' ~ s -%}
+        {%- set _ = out.append({'type': 'type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.Secret', 'name': name,
+              'operation': {'op': 'add', 'path': '/tls_certificate/private_key_provider', 'value': {
+                'provider_name': 'qat', 'fallback': true,
+                'typed_config': {'@type': 'type.googleapis.com/envoy.extensions.private_key_providers.qat.v3alpha.QatPrivateKeyMethodConfig',
+                                 'poll_delay': gateway_qat_poll_delay}}}}) -%}
+        {%- set _ = out.append({'type': 'type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.Secret', 'name': name,
+              'operation': {'op': 'copy', 'from': '/tls_certificate/private_key',
+                            'path': '/tls_certificate/private_key_provider/typed_config/private_key'}}) -%}
+      {%- endfor -%}
+      {{ out }}
+  when:
+    - gateway_create
+    - gateway_qat_enabled | default(false) | bool or gateway_platform.patch_policy_enabled | default(false) | bool

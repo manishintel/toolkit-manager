@@ -195,6 +195,10 @@
 # owns :80/:443 on the nodes and forwards to Envoy through passthrough Routes
 # (openshift_routes.yaml), so Envoy is a plain Deployment behind a ClusterIP
 # Service and any node can run it.
+- name: "envoy_gateway | QAT TLS offload checks"
+  ansible.builtin.include_tasks: qat_preflight.yaml
+  when: gateway_qat_enabled | default(false) | bool
+
 - name: "envoy_gateway | Create EnvoyProxy config ({{ _envoy_gateway_proxy_shape }})"
   vars:
     _eg_k8s_provider:
@@ -230,12 +234,28 @@
             and _eg_version is version('1.8.0', '<') else {} }}
     _eg_provider:
       type: Kubernetes
-      kubernetes: "{{ _eg_k8s_provider[_envoy_gateway_proxy_shape] | combine(_eg_image, recursive=true) }}"
+      kubernetes: "{{ _eg_k8s_provider[_envoy_gateway_proxy_shape] | combine(_eg_image, recursive=true) | combine(_eg_qat, recursive=true) }}"
+    # QAT TLS offload (gateway_qat_enabled): the envoy-qat image, its QAT crypto VFs from the Intel QAT
+    # device plugin, the VF files' group, and qat-entry starting qatmgr before Envoy (socket in an emptyDir).
+    # The key provider itself is added to the certificates by an EnvoyPatchPolicy (policies.yaml).
+    _eg_qat: >-
+      {{ {_eg_workload: {
+            'container': {'image': gateway_qat_image,
+                          'resources': {'requests': {'qat.intel.com/cy': gateway_qat_vfs | string},
+                                        'limits': {'qat.intel.com/cy': gateway_qat_vfs | string}}},
+            'pod': {'securityContext': {'supplementalGroups': [intel_qat_device_gid | default(4944) | int]}},
+            'patch': {'type': 'StrategicMerge', 'value': {'spec': {'template': {'spec': {
+              'containers': [{'name': 'envoy', 'command': ['/usr/local/bin/qat-entry', 'envoy'],
+                              'volumeMounts': [{'name': 'qat-run', 'mountPath': '/run/qat'}]}],
+              'volumes': [{'name': 'qat-run', 'emptyDir': {}}]}}}}}}}
+         if gateway_qat_enabled | default(false) | bool else {} }}
     _eg_image: >-
       {{ {_eg_workload: {'container': {'image': gateway_platform.envoy_proxy_image}}}
          if gateway_platform.envoy_proxy_image | default('') | length > 0 else {} }}
   kubernetes.core.k8s:
     state: present
+    # apply: fields dropped from the spec (QAT turned off) are removed, not kept from the last run.
+    apply: true
     definition:
       apiVersion: gateway.envoyproxy.io/v1alpha1
       kind: EnvoyProxy
