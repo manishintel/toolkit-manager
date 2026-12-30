@@ -288,6 +288,10 @@
                               'volumeMounts': [{'name': 'qat-run', 'mountPath': '/run/qat'}]}],
               'volumes': [{'name': 'qat-run', 'emptyDir': {}}]}}}}}}}
          if gateway_qat_enabled | default(false) | bool else {} }}
+    # Envoy worker threads with QAT on; each worker polls its QAT instance.
+    _eg_concurrency: >-
+      {{ {'concurrency': gateway_qat_concurrency | int}
+         if gateway_qat_enabled | default(false) | bool and gateway_qat_concurrency | default(0) | int > 0 else {} }}
     _eg_image: >-
       {{ {_eg_workload: {'container': {'image': gateway_platform.envoy_proxy_image}}}
          if gateway_platform.envoy_proxy_image | default('') | length > 0 else {} }}
@@ -301,7 +305,7 @@
       metadata:
         name: eg-proxy-config
         namespace: "{{ _eg_proxy_config_namespace }}"
-      spec: "{{ {'provider': _eg_provider} | combine(_eg_bootstrap) }}"
+      spec: "{{ {'provider': _eg_provider} | combine(_eg_bootstrap) | combine(_eg_concurrency) }}"
 
 - name: "envoy_gateway | Create GatewayClass"
   kubernetes.core.k8s:
