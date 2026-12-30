@@ -13,9 +13,11 @@
         that:
           - intel_qat_device_gid | string is match('^[0-9]+$')
           - (intel_qat_device_gid | int) > 0
+          - intel_qat_max_devices | string is match('^[0-9]+$')
+          - (intel_qat_max_devices | int) > 0
           - intel_qat_services in ['', 'sym;asym', 'asym;sym', 'asym', 'sym', 'dc', 'asym;dc', 'dc;asym', 'sym;dc', 'dc;sym']
         fail_msg: >-
-          intel_qat_device_gid must be a positive whole number, and intel_qat_services empty or one of
+          intel_qat_device_gid and intel_qat_max_devices must be positive whole numbers, and intel_qat_services empty or one of
           sym;asym, asym, sym, dc, asym;dc, sym;dc (got '{{ intel_qat_services }}').
         quiet: true
 
@@ -115,7 +117,8 @@
             _intel_qat_ds: >-
               {{ _intel_qat_src | combine({'metadata': {'namespace': intel_qat_namespace},
                  'spec': {'template': {'spec': {
-                   'containers': [_intel_qat_src.spec.template.spec.containers[0] | combine({'image': intel_qat_plugin_image})],
+                   'containers': [_intel_qat_src.spec.template.spec.containers[0] | combine({'image': intel_qat_plugin_image,
+                     'args': ['-max-num-devices', intel_qat_max_devices | string]})],
                    'initContainers': [_intel_qat_init_intel, _intel_qat_init_group],
                    'volumes': _intel_qat_src.spec.template.spec.volumes + _intel_qat_extra_volumes,
                    'tolerations': intel_qat_tolerations,
