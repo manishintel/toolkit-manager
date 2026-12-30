@@ -199,6 +199,36 @@
   ansible.builtin.include_tasks: qat_preflight.yaml
   when: gateway_qat_enabled | default(false) | bool
 
+# Turning QAT off: drop the QAT key provider from the certificates BEFORE the proxy goes back to
+# the plain Envoy image. The plain image has no QAT extension, so a certificate that still names
+# the provider is rejected and every HTTPS listener stops (fallback: true cannot help there).
+- name: "envoy_gateway | QAT | Look for the QAT key provider patch"
+  kubernetes.core.k8s_info:
+    api_version: gateway.envoyproxy.io/v1alpha1
+    kind: EnvoyPatchPolicy
+    name: "{{ gateway_name }}-qat-key-provider"
+    namespace: "{{ gateway_namespace }}"
+  register: _eg_qat_patch
+  when: not (gateway_qat_enabled | default(false) | bool)
+
+- name: "envoy_gateway | QAT | Remove the patch before the plain image comes back"
+  when: not (gateway_qat_enabled | default(false) | bool) and _eg_qat_patch.resources | default([]) | length > 0
+  block:
+    - name: "envoy_gateway | QAT | Delete the QAT key provider patch"
+      kubernetes.core.k8s:
+        api_version: gateway.envoyproxy.io/v1alpha1
+        kind: EnvoyPatchPolicy
+        name: "{{ gateway_name }}-qat-key-provider"
+        namespace: "{{ gateway_namespace }}"
+        state: absent
+        wait: true
+
+    # Envoy Gateway pushes the unpatched certificates to the running (QAT-capable) proxy within
+    # seconds; give it time before the proxy pods are replaced.
+    - name: "envoy_gateway | QAT | Wait for the unpatched certificates to reach the proxy"
+      ansible.builtin.pause:
+        seconds: "{{ gateway_qat_off_settle_s | default(20) }}"
+
 - name: "envoy_gateway | Create EnvoyProxy config ({{ _envoy_gateway_proxy_shape }})"
   vars:
     _eg_k8s_provider:
@@ -236,12 +266,13 @@
       type: Kubernetes
       kubernetes: "{{ _eg_k8s_provider[_envoy_gateway_proxy_shape] | combine(_eg_image, recursive=true) | combine(_eg_qat, recursive=true) }}"
     # QAT TLS offload (gateway_qat_enabled): the envoy-qat image, its QAT crypto VFs from the Intel QAT
-    # device plugin, the VF files' group, and qat-entry starting qatmgr before Envoy (socket in an emptyDir).
+    # device plugin (resources replaces Envoy Gateway's default, so its 100m CPU / 512Mi requests are kept),
+    # the VF files' group, and qat-entry starting qatmgr before Envoy (socket in an emptyDir).
     # The key provider itself is added to the certificates by an EnvoyPatchPolicy (policies.yaml).
     _eg_qat: >-
       {{ {_eg_workload: {
             'container': {'image': gateway_qat_image,
-                          'resources': {'requests': {'qat.intel.com/cy': gateway_qat_vfs | string},
+                          'resources': {'requests': {'cpu': '100m', 'memory': '512Mi', 'qat.intel.com/cy': gateway_qat_vfs | string},
                                         'limits': {'qat.intel.com/cy': gateway_qat_vfs | string}}},
             'pod': {'securityContext': {'supplementalGroups': [intel_qat_device_gid | default(4944) | int]}},
             'patch': {'type': 'StrategicMerge', 'value': {'spec': {'template': {'spec': {
